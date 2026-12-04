@@ -274,7 +274,7 @@ const AdminSettings = () => {
                 <div className="flex items-center gap-3">
                     <button
                         onClick={handleSave}
-                        disabled={isSaving}
+                        disabled={isSaving || Boolean(togglingField)}
                         className={cn(
                             "flex items-center gap-2 px-8 py-4 bg-black text-primary-foreground rounded-2xl text-xs font-black uppercase tracking-widest transition-all shadow-xl shadow-brand-200 hover:shadow-brand-300 active:scale-95 active:shadow-inner",
                             isSaving ? "opacity-70 cursor-wait" : "hover:bg-brand-700"
@@ -529,18 +529,6 @@ const AdminSettings = () => {
                                             Control online payment and cash collection availability across customer and seller panels.
                                         </p>
                                     </div>
-                                    <button
-                                        type="button"
-                                        onClick={handleSave}
-                                        disabled={isSaving || Boolean(togglingField)}
-                                        className={cn(
-                                            "flex items-center gap-2 px-5 py-2.5 bg-black text-primary-foreground rounded-xl text-xs font-black uppercase tracking-wider transition-all shadow-md active:scale-95 shrink-0 self-start sm:self-auto",
-                                            isSaving ? "opacity-70 cursor-wait" : "hover:bg-slate-800"
-                                        )}
-                                    >
-                                        {isSaving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />}
-                                        {isSaving ? "Saving..." : "Save Payment Settings"}
-                                    </button>
                                 </div>
                                 <div className="p-8 space-y-6">
                                     {/* Customer Online Payment Toggle */}
