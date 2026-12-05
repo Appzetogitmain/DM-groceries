@@ -44,7 +44,7 @@ const ProductManagement = () => {
   const [dbCategories, setDbCategories] = useState([]);
   const [isLoading, setIsLoading] = useState(true);
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(10);
   const [total, setTotal] = useState(0);
   const [summaryStats, setSummaryStats] = useState(null);
 
@@ -926,9 +926,9 @@ const ProductManagement = () => {
           pageSize={pageSize}
           onPageChange={(p) => fetchProducts(p)}
           onPageSizeChange={(newSize) => {
+            // The effect watching pageSize refetches page 1 with the new size
             setPageSize(newSize);
             setPage(1);
-            fetchProducts(1);
           }}
           loading={isLoading}
         />
