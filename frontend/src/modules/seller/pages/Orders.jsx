@@ -27,6 +27,18 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/utils';
 import { useSearchParams } from 'react-router-dom';
 
+// Maps UI tabs to the backend `status` query param of /orders/seller-orders
+const TAB_STATUS_PARAM = {
+    All: null,
+    Pending: 'pending',
+    Confirmed: 'confirmed',
+    Packed: 'packed',
+    'Out for Delivery': 'out_for_delivery',
+    Delivered: 'delivered',
+    Returned: 'returned',
+    Cancelled: 'cancelled',
+};
+
 // Orders Page
 
 import { MagicCard } from '@/components/ui/magic-card';
@@ -67,7 +79,7 @@ const Orders = () => {
         activeOrders: 0,
     });
     const [loading, setLoading] = useState(true);
-    const [activeTab, setActiveTab] = useState('All');
+    const [activeTab, setActiveTabState] = useState('All');
     const [searchTerm, setSearchTerm] = useState('');
     const [startDate, setStartDate] = useState('');
     const [endDate, setEndDate] = useState('');
@@ -78,9 +90,16 @@ const Orders = () => {
     const [searchParams, setSearchParams] = useSearchParams();
     const selectedOrderId = searchParams.get('selected');
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(20);
+    const [pageSize, setPageSize] = useState(10);
     const [total, setTotal] = useState(0);
     const hasMountedRef = useRef(false);
+    const latestRequestRef = useRef(0);
+
+    // Changing the status tab always starts from the first page
+    const setActiveTab = (tab) => {
+        setActiveTabState(tab);
+        setPage(1);
+    };
 
     // Initial load: show full-page loader once
     useEffect(() => {
@@ -90,12 +109,12 @@ const Orders = () => {
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, []);
 
-    // Subsequent changes (page, date filters): update data without full page "refresh"
+    // Subsequent changes (page, page size, tab, date filters): update data without full page "refresh"
     useEffect(() => {
         if (!hasMountedRef.current) return;
         fetchOrders(page, false);
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [page, startDate, endDate]);
+    }, [page, pageSize, activeTab, startDate, endDate]);
 
     // Real-time socket updates for live orders and KPI counts
     useEffect(() => {
@@ -124,7 +143,8 @@ const Orders = () => {
             cleanupNotification();
             window.removeEventListener('focus', onWindowFocus);
         };
-    }, [page, getToken]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [page, pageSize, activeTab, startDate, endDate, getToken]);
 
     // Live ticker to transition any pending order that exceeds 5 minutes to Cancelled
     useEffect(() => {
@@ -151,19 +171,26 @@ const Orders = () => {
         }, 3000);
 
         return () => clearInterval(interval);
-    }, [orders, page]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [orders, page, pageSize, activeTab, startDate, endDate]);
 
     const fetchOrders = async (requestedPage = 1, showPageLoader = false) => {
+        const requestId = ++latestRequestRef.current;
         try {
             if (showPageLoader) {
                 setLoading(true);
             }
-            const params = { page: requestedPage };
+            // Pagination and status filtering are done on the server so that
+            // the rows shown always match the selected page size and page.
+            const params = { page: requestedPage, limit: pageSize };
+            const statusParam = TAB_STATUS_PARAM[activeTab];
+            if (statusParam) params.status = statusParam;
             if (startDate) params.startDate = startDate;
             if (endDate) params.endDate = endDate;
 
-            console.log("Fetching orders with params:", params);
             const response = await sellerApi.getOrders(params);
+            // Ignore responses from requests superseded by a newer one
+            if (requestId !== latestRequestRef.current) return;
 
             // Backend returns handleResponse(..., { items, page, limit, total, totalPages })
             const payload = response.data.result || {};
@@ -225,21 +252,25 @@ const Orders = () => {
             setSummary({
                 totalOrders: hasServerSummary ? Math.max(Number(rawSum.totalOrders), fallbackTotal) : fallbackTotal,
                 totalAmount: Number(rawSum.totalAmount || 0),
-                pending: fallbackPending,
+                pending: hasServerSummary ? Number(rawSum.pending || 0) : fallbackPending,
                 confirmed: hasServerSummary ? Math.max(Number(rawSum.confirmed || 0), fallbackConfirmed) : fallbackConfirmed,
                 packed: Number(rawSum.packed || 0),
                 outForDelivery: Number(rawSum.outForDelivery || 0),
                 delivered: hasServerSummary ? Math.max(Number(rawSum.delivered || 0), fallbackDelivered) : fallbackDelivered,
                 cancelled: hasServerSummary ? Math.max(Number(rawSum.cancelled || 0), fallbackCancelled) : fallbackCancelled,
                 returned: hasServerSummary ? Math.max(Number(rawSum.returned || 0), fallbackReturned) : fallbackReturned,
-                activeOrders: fallbackPending + (hasServerSummary ? Math.max(Number(rawSum.confirmed || 0), fallbackConfirmed) : fallbackConfirmed),
+                activeOrders: (hasServerSummary ? Number(rawSum.pending || 0) : fallbackPending) + (hasServerSummary ? Math.max(Number(rawSum.confirmed || 0), fallbackConfirmed) : fallbackConfirmed),
             });
-            if (typeof payload.total === 'number') {
-                setTotal(payload.total);
-            } else {
-                setTotal(formattedOrders.length);
+            const newTotal = typeof payload.total === 'number' ? payload.total : formattedOrders.length;
+            setTotal(newTotal);
+
+            // If the current page no longer exists (e.g. orders changed), jump to the last valid page
+            const lastPage = Math.max(1, Math.ceil(newTotal / pageSize));
+            if (requestedPage > lastPage) {
+                setPage(lastPage);
             }
         } catch (error) {
+            if (requestId !== latestRequestRef.current) return;
             console.error("Failed to fetch orders:", error);
             showToast(t("sOrders.fetchFailed"), "error");
         } finally {
@@ -273,19 +304,19 @@ const Orders = () => {
         [orders]
     );
 
+    // Status tab filtering is done by the server; only the search box filters the current page.
     const filteredOrders = useMemo(() => {
-        return safeOrders.filter(order => {
-            const matchesSearch = order.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
-                order.customer.name.toLowerCase().includes(searchTerm.toLowerCase());
-            if (!matchesSearch) return false;
-            if (activeTab === 'All') return true;
-            if (activeTab === 'Returned') {
-                return Boolean((order.returnStatus && order.returnStatus !== 'none') || order.status === 'returned');
-            }
-            const statusToMatch = activeTab === 'Out for Delivery' ? 'out_for_delivery' : activeTab.toLowerCase();
-            return order.status.toLowerCase() === statusToMatch;
-        });
-    }, [safeOrders, searchTerm, activeTab]);
+        const term = searchTerm.toLowerCase();
+        if (!term) return safeOrders;
+        return safeOrders.filter(order =>
+            order.id.toLowerCase().includes(term) ||
+            order.customer.name.toLowerCase().includes(term)
+        );
+    }, [safeOrders, searchTerm]);
+
+    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
+    const rangeEnd = Math.min((page - 1) * pageSize + safeOrders.length, total);
 
     const stats = useMemo(() => [
         {
@@ -582,9 +613,7 @@ const Orders = () => {
                                     </div>
                                 ) : (
                                 <AnimatePresence mode="popLayout">
-                                    {filteredOrders
-                                        .slice((page - 1) * pageSize, page * pageSize)
-                                        .map((order) => (
+                                    {filteredOrders.map((order) => (
                                         <motion.div
                                             key={order.id}
                                             initial={{ opacity: 0, y: 10 }}
@@ -666,9 +695,7 @@ const Orders = () => {
                                     </thead>
                                     <tbody className="divide-y divide-slate-50">
                                         <AnimatePresence mode="popLayout">
-                                            {filteredOrders
-                                                .slice((page - 1) * pageSize, page * pageSize)
-                                                .map((order) => (
+                                            {filteredOrders.map((order) => (
                                                 <motion.tr
                                                     layout
                                                     initial={{ opacity: 0, y: 10 }}
@@ -791,11 +818,25 @@ const Orders = () => {
 
                             <div className="p-3 sm:p-4 border-t border-slate-50 bg-slate-50/30 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-2 px-3 sm:px-6">
                                 <p className="text-[10px] sm:text-xs font-bold text-slate-600 uppercase tracking-widest text-center sm:text-left">
-                                    Showing {filteredOrders.length} of {total || summary.totalOrders || filteredOrders.length} Orders
+                                    {searchTerm
+                                        ? `Showing ${filteredOrders.length} of ${safeOrders.length} orders on this page`
+                                        : `Showing ${rangeStart}-${rangeEnd} of ${total} Orders`}
                                 </p>
                                 <div className="flex gap-1 justify-center sm:justify-end">
-                                    <button className="p-1.5 rounded-lg border border-slate-200 text-slate-600 opacity-50 cursor-not-allowed" aria-hidden><HiOutlineChevronRight className="h-3.5 w-3.5 rotate-180" /></button>
-                                    <button className="p-1.5 rounded-lg border border-slate-200 text-slate-600 opacity-50 cursor-not-allowed" aria-hidden><HiOutlineChevronRight className="h-3.5 w-3.5" /></button>
+                                    <button
+                                        type="button"
+                                        aria-label="Previous page"
+                                        disabled={page <= 1}
+                                        onClick={() => setPage((p) => Math.max(1, p - 1))}
+                                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    ><HiOutlineChevronRight className="h-3.5 w-3.5 rotate-180" /></button>
+                                    <button
+                                        type="button"
+                                        aria-label="Next page"
+                                        disabled={page >= totalPages}
+                                        onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                                        className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 disabled:opacity-50 disabled:cursor-not-allowed"
+                                    ><HiOutlineChevronRight className="h-3.5 w-3.5" /></button>
                                 </div>
                             </div>
                         </Card>
@@ -804,14 +845,13 @@ const Orders = () => {
                     <div className="mt-3 sm:mt-4 px-2 sm:px-0">
                         <Pagination
                             page={page}
-                            totalPages={Math.ceil((total || filteredOrders.length) / pageSize) || 1}
-                            total={total || filteredOrders.length}
+                            totalPages={totalPages}
+                            total={total}
                             pageSize={pageSize}
                             onPageChange={(p) => setPage(p)}
                             onPageSizeChange={(newSize) => {
                                 setPageSize(newSize);
                                 setPage(1);
-                                fetchOrders(1, false);
                             }}
                             loading={loading}
                         />
