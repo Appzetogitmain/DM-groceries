@@ -32,7 +32,7 @@ const Packages = () => {
     const { t } = useTranslation();
     const [packages, setPackages] = useState([]);
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(20);
+    const [pageSize, setPageSize] = useState(10);
     const [total, setTotal] = useState(0);
     const [isLoading, setIsLoading] = useState(true);
     const [searchTerm, setSearchTerm] = useState('');
@@ -719,13 +719,21 @@ const Packages = () => {
                     </div>
                 )}
 
-                {total > pageSize && (
+                {/* Keep visible whenever there is more than the smallest page size,
+                    so the page-size selector never disappears after picking a bigger size */}
+                {total > 10 && (
                     <div className="p-4 border-t border-slate-200 dark:border-slate-800">
                         <Pagination
-                            currentPage={page}
-                            totalItems={total}
+                            page={page}
+                            totalPages={Math.max(1, Math.ceil(total / pageSize))}
+                            total={total}
                             pageSize={pageSize}
                             onPageChange={setPage}
+                            onPageSizeChange={(newSize) => {
+                                setPageSize(newSize);
+                                setPage(1);
+                            }}
+                            loading={isLoading}
                         />
                     </div>
                 )}

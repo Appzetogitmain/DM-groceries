@@ -49,7 +49,7 @@ const StockManagement = () => {
     const [adjustNote, setAdjustNote] = useState('');
 
     const [page, setPage] = useState(1);
-    const [pageSize, setPageSize] = useState(20);
+    const [pageSize, setPageSize] = useState(10);
 
     const [isLocked, setIsLocked] = useState(false);
     const [isCheckingPlan, setIsCheckingPlan] = useState(true);
